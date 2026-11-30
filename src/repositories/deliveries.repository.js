@@ -19,6 +19,11 @@ export class DeliveriesRepository {
     this.#model = model;
   }
 
+  /** Nombre de la colección de MongoDB donde se guardan los documentos. */
+  get collectionName() {
+    return this.#model.collection.name;
+  }
+
   /**
    * @param {unknown} id
    * @returns {boolean} true si el valor puede ser un identificador de entrega

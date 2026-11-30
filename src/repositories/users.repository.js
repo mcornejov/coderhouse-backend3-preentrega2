@@ -21,6 +21,11 @@ export class UsersRepository {
     this.#model = model;
   }
 
+  /** Nombre de la colección de MongoDB donde se guardan los documentos. */
+  get collectionName() {
+    return this.#model.collection.name;
+  }
+
   /**
    * @param {unknown} id
    * @returns {boolean} true si el texto puede ser un identificador de usuario
