@@ -17,6 +17,10 @@ export class MocksController {
     sendSuccess(res, this.#service.previewUsers(req.query.qty));
   };
 
+  previewDrivers = (req, res) => {
+    sendSuccess(res, this.#service.previewDrivers(req.query.qty));
+  };
+
   previewOrders = (req, res) => {
     sendSuccess(res, this.#service.previewOrders(req.query.qty));
   };
