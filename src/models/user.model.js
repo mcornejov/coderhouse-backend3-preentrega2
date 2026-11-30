@@ -22,6 +22,8 @@ const userSchema = new mongoose.Schema(
       enum: Object.values(USER_ROLES),
       default: DEFAULT_USER_ROLE,
     },
+    // Solo tiene sentido para repartidores: indica si puede tomar una entrega nueva
+    isAvailable: { type: Boolean, default: true },
   },
   { timestamps: true },
 );

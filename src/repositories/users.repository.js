@@ -79,6 +79,43 @@ export class UsersRepository {
   }
 
   /**
+   * Inserta varios usuarios de una vez.
+   * @param {object[]} usuarios datos ya validados, con la contraseña hasheada
+   * @returns {Promise<object[]>} los usuarios creados, sin contraseña
+   */
+  async insertMany(usuarios) {
+    const documentos = await this.#model.insertMany(usuarios);
+    const ids = documentos.map((documento) => documento._id);
+    return this.#model.find({ _id: { $in: ids } }).select(PUBLIC_PROJECTION).sort(DEFAULT_SORT).lean();
+  }
+
+  /**
+   * Lista usuarios de un rol que pueden tomar una entrega nueva.
+   * @param {string} role
+   * @param {number} limit cantidad máxima a devolver
+   * @returns {Promise<object[]>}
+   */
+  async getAvailableByRole(role, limit) {
+    return this.#model
+      .find({ role, isAvailable: true })
+      .select(PUBLIC_PROJECTION)
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(limit)
+      .lean();
+  }
+
+  /**
+   * Marca a varios usuarios como disponibles o no disponibles.
+   * @param {Array<string|object>} ids
+   * @param {boolean} isAvailable
+   * @returns {Promise<number>} cantidad de usuarios modificados
+   */
+  async setAvailability(ids, isAvailable) {
+    const resultado = await this.#model.updateMany({ _id: { $in: ids } }, { $set: { isAvailable } });
+    return resultado.modifiedCount;
+  }
+
+  /**
    * @param {string} id
    * @param {object} cambios
    * @returns {Promise<object|null>} el usuario actualizado o null si no existe
