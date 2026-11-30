@@ -26,6 +26,51 @@ export const PRODUCT_STATUS = Object.freeze({
   OUT_OF_STOCK: 'out_of_stock',
 });
 
+/** Estados de un pedido, en el orden en que avanza. */
+export const ORDER_STATUS = Object.freeze({
+  CREATED: 'created',
+  ASSIGNED: 'assigned',
+  PICKED_UP: 'picked_up',
+  IN_TRANSIT: 'in_transit',
+  DELIVERED: 'delivered',
+  CANCELLED: 'cancelled',
+});
+
+/** Estados de una entrega. PENDING: todavía no tiene repartidor. */
+export const DELIVERY_STATUS = Object.freeze({
+  PENDING: 'pending',
+  ASSIGNED: 'assigned',
+  IN_TRANSIT: 'in_transit',
+  DELIVERED: 'delivered',
+  CANCELLED: 'cancelled',
+});
+
+/** Prioridad de un pedido y de su entrega. */
+export const DELIVERY_PRIORITY = Object.freeze({
+  LOW: 'low',
+  NORMAL: 'normal',
+  HIGH: 'high',
+});
+
+/** Límites de los datos de un pedido. */
+export const ORDER_LIMITS = Object.freeze({
+  ITEM_NAME_MAX_LENGTH: 100,
+  ADDRESS_MAX_LENGTH: 200,
+});
+
+/** Reglas del módulo de datos de prueba (mocks). */
+export const MOCK_LIMITS = Object.freeze({
+  // Cantidad que se genera cuando la petición no indica ?qty=
+  DEFAULT_QUANTITY: 50,
+  // Máximo por tipo de dato en una sola petición
+  MAX_QUANTITY: 100,
+  // Proporción de repartidores entre los usuarios generados
+  DRIVER_RATIO: 0.3,
+});
+
+/** Contraseña (antes del hash) de todos los usuarios de prueba. */
+export const MOCK_USER_PASSWORD = 'coder123';
+
 /** Valor del filtro ?status= que pide los productos de todos los estados. */
 export const PRODUCT_STATUS_FILTER_ALL = 'all';
 
