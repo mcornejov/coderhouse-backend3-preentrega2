@@ -42,6 +42,10 @@ export const errorHandler = (error, req, res, next) => {
   if (error instanceof AppError) {
     definicion = error;
     message = error.message;
+    // Un AppError de servidor (5xx) también se registra, con el error que lo originó
+    if (error.statusCode >= ERRORS.INTERNAL_SERVER_ERROR.statusCode) {
+      console.error(`[error] ${req.method} ${req.originalUrl}:`, error);
+    }
   } else {
     definicion = clientErrorFor(error);
     if (!definicion) {

@@ -23,6 +23,11 @@ export const ERRORS = Object.freeze({
     statusCode: 400,
     message: 'La petición no se pudo procesar',
   }),
+  INVALID_MOCK_AMOUNT: Object.freeze({
+    code: 'INVALID_MOCK_AMOUNT',
+    statusCode: 400,
+    message: 'La cantidad de datos de prueba solicitada no es válida',
+  }),
   PRODUCT_NOT_FOUND: Object.freeze({
     code: 'PRODUCT_NOT_FOUND',
     statusCode: 404,
@@ -32,6 +37,16 @@ export const ERRORS = Object.freeze({
     code: 'USER_NOT_FOUND',
     statusCode: 404,
     message: 'No se encontró el usuario solicitado',
+  }),
+  ORDER_NOT_FOUND: Object.freeze({
+    code: 'ORDER_NOT_FOUND',
+    statusCode: 404,
+    message: 'No se encontró el pedido solicitado',
+  }),
+  DELIVERY_NOT_FOUND: Object.freeze({
+    code: 'DELIVERY_NOT_FOUND',
+    statusCode: 404,
+    message: 'No se encontró la entrega solicitada',
   }),
   ROUTE_NOT_FOUND: Object.freeze({
     code: 'ROUTE_NOT_FOUND',
@@ -53,6 +68,11 @@ export const ERRORS = Object.freeze({
     statusCode: 415,
     message: 'La codificación del cuerpo de la petición no está soportada',
   }),
+  MOCK_GENERATION_ERROR: Object.freeze({
+    code: 'MOCK_GENERATION_ERROR',
+    statusCode: 500,
+    message: 'No fue posible guardar los datos de prueba',
+  }),
   INTERNAL_SERVER_ERROR: Object.freeze({
     code: 'INTERNAL_SERVER_ERROR',
     statusCode: 500,
@@ -68,9 +88,10 @@ export class AppError extends Error {
   /**
    * @param {{ code: string, statusCode: number, message: string }} definicion entrada de ERRORS
    * @param {string} [message] mensaje específico; si se omite se usa el del catálogo
+   * @param {{ cause?: unknown }} [options] error original, para dejarlo en el registro del servidor
    */
-  constructor(definicion, message) {
-    super(message ?? definicion.message);
+  constructor(definicion, message, options) {
+    super(message ?? definicion.message, options);
     this.name = 'AppError';
     this.code = definicion.code;
     this.statusCode = definicion.statusCode;
