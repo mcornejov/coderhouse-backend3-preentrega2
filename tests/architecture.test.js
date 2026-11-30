@@ -38,16 +38,12 @@ describe('Arquitectura por capas', () => {
   });
 
   it('mongoose solo se importa en models y en la conexión a la base', () => {
-    const conMongoose = archivos
+    const fueraDeLugar = archivos
       .filter((archivo) => importaciones(archivo).includes('mongoose'))
       .map((archivo) => archivo.nombre)
-      .sort();
+      .filter((nombre) => !nombre.startsWith('models/') && nombre !== 'config/db.config.js');
 
-    expect(conMongoose).to.deep.equal([
-      'config/db.config.js',
-      'models/product.model.js',
-      'models/user.model.js',
-    ]);
+    expect(fueraDeLugar).to.deep.equal([]);
   });
 
   it('solo los repositories importan modelos', () => {
@@ -78,7 +74,7 @@ describe('Arquitectura por capas', () => {
 
   it('los routers de cada recurso solo conectan rutas con métodos del controller', () => {
     const routers = deCapa('routes').filter((archivo) => archivo.nombre.endsWith('.router.js'));
-    expect(routers).to.not.be.empty;
+    expect(routers.map((archivo) => archivo.nombre)).to.include('routes/mocks.router.js');
 
     for (const archivo of routers) {
       const rutas = importaciones(archivo);
@@ -89,11 +85,35 @@ describe('Arquitectura por capas', () => {
       expect(archivo.contenido, archivo.nombre).to.not.match(/=>|async|await|function/);
     }
   });
+
+  it('los generadores de datos falsos no acceden a la base ni a Express', () => {
+    const generadores = deCapa('mocks');
+    expect(generadores).to.not.be.empty;
+
+    for (const archivo of generadores) {
+      const prohibidas = importaciones(archivo).filter(
+        (ruta) => /\/(repositories|models|services|controllers|routes)\//.test(ruta) || ruta === 'express',
+      );
+      expect(prohibidas, archivo.nombre).to.be.empty;
+    }
+  });
 });
 
 describe('Constantes del dominio', () => {
   it('los diccionarios están congelados', () => {
-    for (const nombre of ['ENVIRONMENTS', 'USER_ROLES', 'PRODUCT_STATUS', 'PRODUCT_LIMITS', 'USER_LIMITS']) {
+    const diccionarios = [
+      'ENVIRONMENTS',
+      'USER_ROLES',
+      'PRODUCT_STATUS',
+      'ORDER_STATUS',
+      'DELIVERY_STATUS',
+      'DELIVERY_PRIORITY',
+      'PRODUCT_LIMITS',
+      'USER_LIMITS',
+      'ORDER_LIMITS',
+      'MOCK_LIMITS',
+    ];
+    for (const nombre of diccionarios) {
       expect(Object.isFrozen(constants[nombre]), nombre).to.equal(true);
     }
   });
@@ -106,13 +126,40 @@ describe('Constantes del dominio', () => {
     });
   });
 
-  it('los valores de roles y estados no aparecen escritos a mano fuera de las constantes', () => {
-    const literales = [
-      ...Object.values(constants.USER_ROLES),
-      ...Object.values(constants.PRODUCT_STATUS),
-    ].map((valor) => `'${valor}'`);
+  it('definen los estados de pedido y entrega y las prioridades', () => {
+    expect(Object.values(constants.ORDER_STATUS)).to.deep.equal([
+      'created',
+      'assigned',
+      'picked_up',
+      'in_transit',
+      'delivered',
+      'cancelled',
+    ]);
+    expect(Object.values(constants.DELIVERY_STATUS)).to.include.members(['pending', 'assigned']);
+    expect(Object.values(constants.DELIVERY_PRIORITY)).to.deep.equal(['low', 'normal', 'high']);
+  });
+
+  it('ningún rol, estado o prioridad se asigna ni se compara con un texto escrito a mano', () => {
+    // Busca usos como `role: 'driver'`, `status === 'created'` o `priority = 'high'`
+    const literal = /\b(role|status|priority)\s*(?::|={1,3}|!==?)\s*['"`]\w+['"`]/;
 
     for (const archivo of archivos.filter((a) => a.nombre !== 'constants/index.js')) {
+      expect(archivo.contenido, archivo.nombre).to.not.match(literal);
+    }
+  });
+
+  it('los valores de las constantes no se repiten como texto en services, mocks ni modelos', () => {
+    const valores = [
+      constants.USER_ROLES,
+      constants.PRODUCT_STATUS,
+      constants.ORDER_STATUS,
+      constants.DELIVERY_STATUS,
+      constants.DELIVERY_PRIORITY,
+    ].flatMap((diccionario) => Object.values(diccionario));
+    const literales = [...new Set(valores)].map((valor) => `'${valor}'`);
+    const revisados = [...deCapa('services'), ...deCapa('mocks'), ...deCapa('models')];
+
+    for (const archivo of revisados) {
       for (const literal of literales) {
         expect(archivo.contenido.includes(literal), `${archivo.nombre} contiene ${literal}`).to.equal(
           false,

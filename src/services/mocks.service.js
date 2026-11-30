@@ -223,7 +223,10 @@ export class MocksService {
       );
     }
 
-    const cantidades = Object.fromEntries(DATA_KEYS.map((clave) => [clave, body[clave] ?? 0]));
+    // Un tipo que no viene en el cuerpo equivale a 0; uno que viene con otro valor debe ser un entero
+    const cantidades = Object.fromEntries(
+      DATA_KEYS.map((clave) => [clave, body[clave] === undefined ? 0 : body[clave]]),
+    );
     const invalidas = DATA_KEYS.filter(
       (clave) => !(Number.isInteger(cantidades[clave]) && cantidades[clave] >= 0 && cantidades[clave] <= MAX_QUANTITY),
     );
