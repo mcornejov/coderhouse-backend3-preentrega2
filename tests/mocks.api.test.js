@@ -1,0 +1,301 @@
+import { expect } from 'chai';
+import express from 'express';
+import request from 'supertest';
+import bcrypt from 'bcrypt';
+import app from '../src/app.js';
+import UserModel from '../src/models/user.model.js';
+import OrderModel from '../src/models/order.model.js';
+import DeliveryModel from '../src/models/delivery.model.js';
+import { buildApiRouter } from '../src/routes/index.js';
+import { notFoundHandler } from '../src/middlewares/notFound.middleware.js';
+import { errorHandler } from '../src/middlewares/error.middleware.js';
+import {
+  DELIVERY_PRIORITY,
+  DELIVERY_STATUS,
+  MOCK_USER_PASSWORD,
+  ORDER_STATUS,
+  USER_ROLES,
+} from '../src/constants/index.js';
+import { clearDatabase } from './helpers.js';
+
+const contarDocumentos = async () => ({
+  users: await UserModel.countDocuments(),
+  orders: await OrderModel.countDocuments(),
+  deliveries: await DeliveryModel.countDocuments(),
+});
+const BASE_VACIA = { users: 0, orders: 0, deliveries: 0 };
+
+function esperarCantidadInvalida(response) {
+  expect(response.status).to.equal(400);
+  expect(response.body).to.have.all.keys('status', 'error', 'message');
+  expect(response.body.status).to.equal('error');
+  expect(response.body.error).to.equal('INVALID_MOCK_AMOUNT');
+}
+
+describe('API de datos de prueba (/api/mocks)', () => {
+  before(() => Promise.all([UserModel.init(), OrderModel.init(), DeliveryModel.init()]));
+  beforeEach(clearDatabase);
+
+  describe('vistas previas: no guardan nada', () => {
+    it('GET /api/mocks/users?qty=2 devuelve un cliente y un repartidor sin guardarlos', async () => {
+      const response = await request(app).get('/api/mocks/users?qty=2');
+
+      expect(response.status).to.equal(200);
+      expect(response.body.status).to.equal('success');
+      expect(response.body.payload).to.have.length(2);
+      expect(response.body.payload.map((usuario) => usuario.role)).to.deep.equal([
+        USER_ROLES.USER,
+        USER_ROLES.DRIVER,
+      ]);
+      for (const usuario of response.body.payload) {
+        expect(usuario).to.have.all.keys('firstName', 'lastName', 'email', 'role', 'isAvailable');
+      }
+      expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+
+    it('GET /api/mocks/mockingusers devuelve 50 usuarios con roles válidos', async () => {
+      const response = await request(app).get('/api/mocks/mockingusers');
+
+      expect(response.status).to.equal(200);
+      expect(response.body.payload).to.have.length(50);
+      for (const usuario of response.body.payload) {
+        expect(Object.values(USER_ROLES)).to.include(usuario.role);
+        expect(usuario).to.not.have.property('password');
+      }
+      expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+
+    it('GET /api/mocks/mockingorders y /orders devuelven pedidos con estados y prioridades permitidos', async () => {
+      for (const ruta of ['/api/mocks/mockingorders', '/api/mocks/orders?qty=5']) {
+        const response = await request(app).get(ruta);
+
+        expect(response.status, ruta).to.equal(200);
+        expect(response.body.payload).to.not.be.empty;
+        for (const pedido of response.body.payload) {
+          expect(pedido).to.have.all.keys(
+            'customer',
+            'items',
+            'deliveryAddress',
+            'total',
+            'status',
+            'priority',
+          );
+          expect(Object.values(ORDER_STATUS)).to.include(pedido.status);
+          expect(Object.values(DELIVERY_PRIORITY)).to.include(pedido.priority);
+        }
+      }
+      expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+
+    it('GET /api/mocks/deliveries devuelve entregas con estados permitidos', async () => {
+      const response = await request(app).get('/api/mocks/deliveries?qty=10');
+
+      expect(response.status).to.equal(200);
+      expect(response.body.payload).to.have.length(10);
+      for (const entrega of response.body.payload) {
+        expect(entrega).to.have.all.keys('order', 'driver', 'status', 'priority');
+        expect(Object.values(DELIVERY_STATUS)).to.include(entrega.status);
+      }
+      expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+
+    it('responden 400 INVALID_MOCK_AMOUNT con un qty inválido', async () => {
+      for (const qty of ['0', '-3', '101', 'muchos', '2.5', '']) {
+        esperarCantidadInvalida(await request(app).get(`/api/mocks/users?qty=${qty}`));
+      }
+      esperarCantidadInvalida(await request(app).get('/api/mocks/orders?qty=1&qty=2'));
+    });
+  });
+
+  describe('POST /api/mocks/seed', () => {
+    it('inserta los usuarios en MongoDB y responde cuántos y en qué colección', async () => {
+      const response = await request(app).post('/api/mocks/seed?qty=10');
+
+      expect(response.status).to.equal(201);
+      expect(response.body).to.deep.equal({
+        status: 'success',
+        payload: { insertados: 10, coleccion: 'users' },
+      });
+      expect(await UserModel.countDocuments()).to.equal(10);
+      expect(await UserModel.countDocuments({ role: USER_ROLES.DRIVER })).to.equal(3);
+    });
+
+    it('los usuarios insertados quedan con la contraseña de prueba hasheada', async () => {
+      await request(app).post('/api/mocks/seed?qty=2');
+      const usuarios = await UserModel.find().select('+password');
+
+      for (const usuario of usuarios) {
+        expect(usuario.password).to.not.equal(MOCK_USER_PASSWORD);
+        expect(await bcrypt.compare(MOCK_USER_PASSWORD, usuario.password)).to.equal(true);
+      }
+    });
+
+    it('los usuarios insertados aparecen en GET /api/users, sin contraseña', async () => {
+      await request(app).post('/api/mocks/seed?qty=4');
+      const response = await request(app).get('/api/users');
+
+      expect(response.body.payload).to.have.length(4);
+      expect(response.body.payload.every((usuario) => !('password' in usuario))).to.equal(true);
+    });
+
+    it('responde 400 INVALID_MOCK_AMOUNT sin qty o con un qty inválido, y no inserta', async () => {
+      for (const ruta of ['/api/mocks/seed', '/api/mocks/seed?qty=0', '/api/mocks/seed?qty=500']) {
+        esperarCantidadInvalida(await request(app).post(ruta));
+      }
+      expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+
+    it('se puede ejecutar varias veces sin chocar con los datos anteriores', async () => {
+      for (let i = 0; i < 3; i += 1) {
+        expect((await request(app).post('/api/mocks/seed?qty=20')).status).to.equal(201);
+      }
+      expect(await UserModel.countDocuments()).to.equal(60);
+    });
+  });
+
+  describe('POST /api/mocks/generateData', () => {
+    const cargar = (body) => request(app).post('/api/mocks/generateData').send(body);
+
+    it('inserta usuarios, pedidos y entregas y resume cada colección', async () => {
+      const response = await cargar({ users: 10, orders: 20, deliveries: 5 });
+
+      expect(response.status).to.equal(201);
+      expect(response.body).to.deep.equal({
+        status: 'success',
+        payload: [
+          { insertados: 10, coleccion: 'users' },
+          { insertados: 20, coleccion: 'orders' },
+          { insertados: 5, coleccion: 'deliveries' },
+        ],
+      });
+      expect(await contarDocumentos()).to.deep.equal({ users: 10, orders: 20, deliveries: 5 });
+    });
+
+    it('cada pedido pertenece a un usuario que existe y tiene rol de cliente', async () => {
+      await cargar({ users: 10, orders: 20 });
+      const pedidos = await OrderModel.find().populate('customer');
+
+      for (const pedido of pedidos) {
+        expect(pedido.customer, 'cliente inexistente').to.not.equal(null);
+        expect(pedido.customer.role).to.equal(USER_ROLES.USER);
+        const total = pedido.items.reduce((suma, item) => suma + item.quantity * item.price, 0);
+        expect(pedido.total).to.equal(total);
+      }
+    });
+
+    it('cada entrega pertenece a un pedido distinto que existe y hereda su prioridad', async () => {
+      await cargar({ users: 10, orders: 8, deliveries: 8 });
+      const entregas = await DeliveryModel.find().populate('order');
+
+      expect(new Set(entregas.map((entrega) => String(entrega.order._id))).size).to.equal(8);
+      for (const entrega of entregas) {
+        expect(entrega.order, 'pedido inexistente').to.not.equal(null);
+        expect(entrega.priority).to.equal(entrega.order.priority);
+      }
+    });
+
+    it('las entregas asignadas tienen un repartidor real, y estados coherentes con su pedido', async () => {
+      // 10 usuarios → 3 repartidores; 5 entregas → 3 asignadas y 2 pendientes
+      await cargar({ users: 10, orders: 6, deliveries: 5 });
+      const entregas = await DeliveryModel.find().populate('order').populate('driver');
+      const asignadas = entregas.filter((entrega) => entrega.status === DELIVERY_STATUS.ASSIGNED);
+      const pendientes = entregas.filter((entrega) => entrega.status === DELIVERY_STATUS.PENDING);
+
+      expect(asignadas).to.have.length(3);
+      expect(pendientes).to.have.length(2);
+      for (const entrega of asignadas) {
+        expect(entrega.driver.role).to.equal(USER_ROLES.DRIVER);
+        expect(entrega.driver.isAvailable).to.equal(false);
+        expect(entrega.order.status).to.equal(ORDER_STATUS.ASSIGNED);
+      }
+      for (const entrega of pendientes) {
+        expect(entrega.driver).to.equal(null);
+        expect(entrega.order.status).to.equal(ORDER_STATUS.CREATED);
+      }
+      expect(new Set(asignadas.map((entrega) => String(entrega.driver._id))).size).to.equal(3);
+      // El pedido que no recibió entrega sigue recién creado
+      expect(await OrderModel.countDocuments({ status: ORDER_STATUS.CREATED })).to.equal(3);
+    });
+
+    it('sin users usa los clientes que ya están en la base', async () => {
+      await request(app).post('/api/mocks/seed?qty=5');
+      const response = await cargar({ orders: 4 });
+
+      expect(response.status).to.equal(201);
+      expect(await UserModel.countDocuments()).to.equal(5);
+      const clientes = await OrderModel.distinct('customer');
+      expect(await UserModel.countDocuments({ _id: { $in: clientes }, role: USER_ROLES.USER })).to.equal(
+        clientes.length,
+      );
+    });
+
+    it('una segunda carga reutiliza solo repartidores que sigan disponibles', async () => {
+      await cargar({ users: 10, orders: 3, deliveries: 3 });
+      await cargar({ users: 1, orders: 2, deliveries: 2 });
+
+      // Los 3 repartidores quedaron ocupados en la primera carga: las 2 entregas nuevas esperan
+      expect(await DeliveryModel.countDocuments({ status: DELIVERY_STATUS.ASSIGNED })).to.equal(3);
+      expect(await DeliveryModel.countDocuments({ status: DELIVERY_STATUS.PENDING })).to.equal(2);
+    });
+
+    it('los datos cargados se ven en GET /api/orders y GET /api/deliveries con sus relaciones', async () => {
+      await cargar({ users: 10, orders: 4, deliveries: 2 });
+
+      const pedidos = await request(app).get('/api/orders');
+      const entregas = await request(app).get(`/api/deliveries?status=${DELIVERY_STATUS.ASSIGNED}`);
+
+      expect(pedidos.body.payload).to.have.length(4);
+      expect(pedidos.body.payload[0].customer).to.have.all.keys(
+        '_id',
+        'firstName',
+        'lastName',
+        'email',
+      );
+      expect(entregas.body.payload).to.have.length(2);
+      expect(entregas.body.payload[0].driver).to.have.all.keys('_id', 'firstName', 'lastName', 'email');
+      expect(entregas.body.payload[0].order).to.include.keys('deliveryAddress', 'total', 'status');
+    });
+
+    it('responde 400 INVALID_MOCK_AMOUNT ante cantidades inválidas y no inserta nada', async () => {
+      const invalidos = [
+        {},
+        { users: 0, orders: 0, deliveries: 0 },
+        { users: 'muchos' },
+        { users: -5 },
+        { users: 1000 },
+        { users: 3.5 },
+        { users: 5, orders: 2, deliveries: 3 },
+        { orders: 3 },
+        [1, 2, 3],
+      ];
+
+      for (const body of invalidos) {
+        esperarCantidadInvalida(await cargar(body));
+      }
+      esperarCantidadInvalida(await request(app).post('/api/mocks/generateData'));
+      expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+  });
+
+  describe('en producción', () => {
+    it('las rutas de mocks no existen', async () => {
+      const appProduccion = express();
+      appProduccion.use('/api', buildApiRouter({ mocksEnabled: false }));
+      appProduccion.use(notFoundHandler);
+      appProduccion.use(errorHandler);
+
+      for (const [metodo, ruta] of [
+        ['get', '/api/mocks/users'],
+        ['get', '/api/mocks/mockingusers'],
+        ['post', '/api/mocks/seed?qty=1'],
+        ['post', '/api/mocks/generateData'],
+      ]) {
+        const response = await request(appProduccion)[metodo](ruta);
+        expect(response.status, ruta).to.equal(404);
+        expect(response.body.error).to.equal('ROUTE_NOT_FOUND');
+      }
+      expect((await request(appProduccion).get('/api/products')).status).to.equal(200);
+      expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+  });
+});
