@@ -4,7 +4,12 @@ import { DELIVERY_STATUS, MOCK_LIMITS, ORDER_STATUS, USER_ROLES } from '../src/c
 
 // Repositories simulados en memoria: el service se prueba sin base de datos.
 // `registro` anota el orden de las escrituras.
-function fakeRepositories({ clientes = [], repartidores = [], fallaAlInsertar = false } = {}) {
+function fakeRepositories({
+  clientes = [],
+  repartidores = [],
+  fallaAlInsertar = false,
+  fallaAlInsertarEntregas = false,
+} = {}) {
   const registro = [];
   let siguienteId = 1;
   const conId = (documentos, prefijo) =>
@@ -22,7 +27,11 @@ function fakeRepositories({ clientes = [], repartidores = [], fallaAlInsertar = 
         repartidores.push(...creados.filter((usuario) => usuario.role === USER_ROLES.DRIVER));
         return creados;
       },
-      getAvailableByRole: async (role, limit) => repartidores.slice(0, limit),
+      reserveAvailableByRole: async (role, limit) => {
+        const reservados = repartidores.splice(0, limit);
+        registro.push(['users.reserve', reservados.map((repartidor) => repartidor._id)]);
+        return reservados;
+      },
       setAvailability: async (ids, isAvailable) => registro.push(['users.setAvailability', ids, isAvailable]),
     },
     ordersRepository: {
@@ -36,6 +45,7 @@ function fakeRepositories({ clientes = [], repartidores = [], fallaAlInsertar = 
     deliveriesRepository: {
       collectionName: 'deliveries',
       insertMany: async (entregas) => {
+        if (fallaAlInsertarEntregas) throw new Error('conexión perdida');
         registro.push(['deliveries.insertMany', entregas]);
         return conId(entregas, 'd');
       },
@@ -62,6 +72,7 @@ describe('MocksService (sin base de datos)', () => {
       const service = crearService(repositories);
 
       service.previewUsers('5');
+      service.previewDrivers('5');
       service.previewOrders('5');
       service.previewDeliveries('5');
 
@@ -72,7 +83,24 @@ describe('MocksService (sin base de datos)', () => {
       const service = crearService(fakeRepositories());
 
       expect(service.previewUsers()).to.have.length(MOCK_LIMITS.DEFAULT_QUANTITY);
+      expect(service.previewDrivers()).to.have.length(MOCK_LIMITS.DEFAULT_QUANTITY);
       expect(service.previewOrders()).to.have.length(MOCK_LIMITS.DEFAULT_QUANTITY);
+      expect(service.previewDeliveries()).to.have.length(MOCK_LIMITS.DEFAULT_QUANTITY);
+    });
+
+    it('la vista previa de repartidores solo trae repartidores, sin contraseña', () => {
+      for (const repartidor of crearService(fakeRepositories()).previewDrivers('8')) {
+        expect(repartidor.role).to.equal(USER_ROLES.DRIVER);
+        expect(repartidor).to.not.have.property('password');
+      }
+    });
+
+    it('cada pedido de la vista previa tiene su propio cliente inventado', () => {
+      const clientes = crearService(fakeRepositories())
+        .previewOrders('20')
+        .map((pedido) => pedido.customer);
+
+      expect(new Set(clientes).size).to.equal(20);
     });
 
     it('los usuarios de la vista previa no traen contraseña', () => {
@@ -134,17 +162,31 @@ describe('MocksService (sin base de datos)', () => {
   });
 
   describe('generateData', () => {
-    it('inserta en orden: usuarios, pedidos y entregas', async () => {
+    it('inserta en orden: usuarios, pedidos y entregas, reservando antes a los repartidores', async () => {
       const repositories = fakeRepositories();
       await crearService(repositories).generateData({ users: 10, orders: 6, deliveries: 4 });
 
       expect(repositories.registro.map(([operacion]) => operacion)).to.deep.equal([
         'users.insertMany',
         'orders.insertMany',
+        'users.reserve',
         'deliveries.insertMany',
-        'users.setAvailability',
         'orders.setStatus',
       ]);
+    });
+
+    it('si falla la creación de entregas, libera a los repartidores que había reservado', async () => {
+      const repositories = fakeRepositories({ fallaAlInsertarEntregas: true });
+      const error = await capturar(
+        crearService(repositories).generateData({ users: 10, orders: 5, deliveries: 5 }),
+      );
+
+      const reservados = repositories.registro.find(([op]) => op === 'users.reserve')[1];
+      const liberacion = repositories.registro.find(([op]) => op === 'users.setAvailability');
+
+      expect(error.code).to.equal('MOCK_GENERATION_ERROR');
+      expect(reservados).to.have.length(3);
+      expect(liberacion.slice(1)).to.deep.equal([reservados, true]);
     });
 
     it('resume cuántos documentos insertó en cada colección', async () => {
@@ -194,15 +236,14 @@ describe('MocksService (sin base de datos)', () => {
       expect(pendientes.every((entrega) => entrega.driver === null)).to.equal(true);
     });
 
-    it('deja no disponibles a los repartidores usados y pasa sus pedidos a assigned', async () => {
+    it('reserva un repartidor por entrega asignada y pasa sus pedidos a assigned', async () => {
       const repositories = fakeRepositories();
       await crearService(repositories).generateData({ users: 10, orders: 5, deliveries: 5 });
 
-      const disponibilidad = repositories.registro.find(([op]) => op === 'users.setAvailability');
+      const reserva = repositories.registro.find(([op]) => op === 'users.reserve');
       const estado = repositories.registro.find(([op]) => op === 'orders.setStatus');
 
-      expect(disponibilidad[1]).to.have.length(3);
-      expect(disponibilidad[2]).to.equal(false);
+      expect(reserva[1]).to.have.length(3);
       expect(estado[1]).to.have.length(3);
       expect(estado[2]).to.equal(ORDER_STATUS.ASSIGNED);
     });
@@ -214,6 +255,7 @@ describe('MocksService (sin base de datos)', () => {
       expect(repositories.registro.map(([operacion]) => operacion)).to.deep.equal([
         'users.insertMany',
         'orders.insertMany',
+        'users.reserve',
         'deliveries.insertMany',
       ]);
     });

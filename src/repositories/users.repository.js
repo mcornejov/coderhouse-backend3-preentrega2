@@ -95,18 +95,27 @@ export class UsersRepository {
   }
 
   /**
-   * Lista usuarios de un rol que pueden tomar una entrega nueva.
+   * Reserva usuarios disponibles de un rol: cada uno pasa a no disponible en la misma operación
+   * en que se lo elige, así dos peticiones simultáneas nunca reciben al mismo usuario.
    * @param {string} role
-   * @param {number} limit cantidad máxima a devolver
-   * @returns {Promise<object[]>}
+   * @param {number} limit cantidad máxima a reservar
+   * @returns {Promise<object[]>} los usuarios reservados (pueden ser menos que `limit`)
    */
-  async getAvailableByRole(role, limit) {
-    return this.#model
-      .find({ role, isAvailable: true })
-      .select(PUBLIC_PROJECTION)
-      .sort({ createdAt: 1, _id: 1 })
-      .limit(limit)
-      .lean();
+  async reserveAvailableByRole(role, limit) {
+    const reservados = [];
+    while (reservados.length < limit) {
+      const usuario = await this.#model
+        .findOneAndUpdate(
+          { role, isAvailable: true },
+          { $set: { isAvailable: false } },
+          { returnDocument: 'after', sort: { createdAt: 1, _id: 1 } },
+        )
+        .select(PUBLIC_PROJECTION)
+        .lean();
+      if (!usuario) break;
+      reservados.push(usuario);
+    }
+    return reservados;
   }
 
   /**

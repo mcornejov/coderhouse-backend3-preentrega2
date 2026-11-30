@@ -43,13 +43,23 @@ export function generateMockUser(role = USER_ROLES.USER) {
 export const generateMockDriver = () => generateMockUser(USER_ROLES.DRIVER);
 
 /**
- * Genera varios usuarios falsos: clientes y, en la proporción definida en MOCK_LIMITS, repartidores.
+ * Reparte una cantidad de usuarios entre clientes y repartidores según MOCK_LIMITS.DRIVER_RATIO.
+ * El resultado se redondea: con pocos usuarios la proporción es aproximada.
+ * @param {number} quantity
+ * @returns {{ customers: number, drivers: number }}
+ */
+export function splitMockUsers(quantity) {
+  const drivers = Math.round(quantity * MOCK_LIMITS.DRIVER_RATIO);
+  return { customers: quantity - drivers, drivers };
+}
+
+/**
+ * Genera varios usuarios falsos: clientes y repartidores, repartidos con splitMockUsers.
  * @param {number} quantity
  * @returns {Array<ReturnType<typeof generateMockUser>>} primero los clientes, luego los repartidores
  */
 export function generateMockUsers(quantity) {
-  const drivers = Math.round(quantity * MOCK_LIMITS.DRIVER_RATIO);
-  const customers = quantity - drivers;
+  const { customers, drivers } = splitMockUsers(quantity);
 
   return [
     ...Array.from({ length: customers }, () => generateMockUser(USER_ROLES.USER)),

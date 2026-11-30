@@ -2,12 +2,13 @@ import bcrypt from 'bcrypt';
 import { usersRepository } from '../repositories/users.repository.js';
 import { ordersRepository } from '../repositories/orders.repository.js';
 import { deliveriesRepository } from '../repositories/deliveries.repository.js';
-import { generateMockUsers } from '../mocks/users.mock.js';
-import { generateMockOrders } from '../mocks/orders.mock.js';
+import { generateMockDriver, generateMockUsers, splitMockUsers } from '../mocks/users.mock.js';
+import { generateMockOrder, generateMockOrders } from '../mocks/orders.mock.js';
 import { generateMockDelivery } from '../mocks/deliveries.mock.js';
 import { generateMockId } from '../mocks/ids.mock.js';
 import {
   MOCK_LIMITS,
+  MOCK_USER_PASSWORD,
   ORDER_STATUS,
   PASSWORD_SALT_ROUNDS,
   USER_ROLES,
@@ -15,7 +16,7 @@ import {
 import { AppError, ERRORS } from '../utils/errors.js';
 import { isPlainObject } from '../utils/validators.js';
 
-const { DEFAULT_QUANTITY, MAX_QUANTITY, DRIVER_RATIO } = MOCK_LIMITS;
+const { DEFAULT_QUANTITY, MAX_QUANTITY } = MOCK_LIMITS;
 // Tipos de dato que acepta la carga combinada, en el orden en que se insertan
 const DATA_KEYS = Object.freeze(['users', 'orders', 'deliveries']);
 const DIGITS_ONLY = /^\d+$/;
@@ -55,34 +56,42 @@ export class MocksService {
   }
 
   /**
+   * Repartidores falsos que NO se guardan. Sin contraseña.
+   * @param {string} [qty]
+   * @returns {object[]}
+   */
+  previewDrivers(qty) {
+    const cantidad = this.#parseQuantity(qty, DEFAULT_QUANTITY);
+    return Array.from({ length: cantidad }, generateMockDriver).map(
+      ({ password, ...repartidor }) => repartidor,
+    );
+  }
+
+  /**
    * Pedidos falsos que NO se guardan. El cliente de cada uno es un identificador inventado.
    * @param {string} [qty]
    * @returns {object[]}
    */
   previewOrders(qty) {
     const cantidad = this.#parseQuantity(qty, DEFAULT_QUANTITY);
-    return generateMockOrders(cantidad, [generateMockId()]).map((pedido) => ({
-      ...pedido,
-      customer: generateMockId(),
-    }));
+    return Array.from({ length: cantidad }, () => generateMockOrder(generateMockId()));
   }
 
   /**
-   * Entregas falsas que NO se guardan: una por cada pedido inventado, en la proporción de
-   * repartidores definida en MOCK_LIMITS las primeras quedan asignadas y el resto pendientes.
+   * Entregas falsas que NO se guardan, cada una para un pedido inventado. Las primeras quedan
+   * asignadas a un repartidor inventado (en la misma proporción en que se generan repartidores)
+   * y el resto, pendientes.
    * @param {string} [qty]
    * @returns {object[]}
    */
   previewDeliveries(qty) {
     const cantidad = this.#parseQuantity(qty, DEFAULT_QUANTITY);
-    const asignadas = Math.round(cantidad * DRIVER_RATIO);
+    const { drivers: asignadas } = splitMockUsers(cantidad);
 
-    return generateMockOrders(cantidad, [generateMockId()]).map((pedido, indice) =>
-      generateMockDelivery(
-        { _id: generateMockId(), priority: pedido.priority },
-        indice < asignadas ? generateMockId() : null,
-      ),
-    );
+    return Array.from({ length: cantidad }, (_, indice) => {
+      const pedido = { _id: generateMockId(), ...generateMockOrder(generateMockId()) };
+      return generateMockDelivery(pedido, indice < asignadas ? generateMockId() : null);
+    });
   }
 
   /**
@@ -112,7 +121,7 @@ export class MocksService {
     const cantidades = this.#parseAmounts(body);
 
     // Los pedidos necesitan clientes: los de esta carga o, si no trae, los que ya existan
-    const clientesNuevos = cantidades.users - Math.round(cantidades.users * DRIVER_RATIO);
+    const { customers: clientesNuevos } = splitMockUsers(cantidades.users);
     let clientesExistentes = [];
     if (cantidades.orders > 0 && clientesNuevos === 0) {
       clientesExistentes = await this.#users.getAll({ role: USER_ROLES.USER });
@@ -148,7 +157,7 @@ export class MocksService {
   async #insertUsers(cantidad) {
     if (cantidad === 0) return [];
     // Todos los usuarios de prueba comparten contraseña, así que el hash se calcula una sola vez
-    const password = await this.#hashPassword(generateMockUsers(1)[0].password);
+    const password = await this.#hashPassword(MOCK_USER_PASSWORD);
     return this.#users.insertMany(
       generateMockUsers(cantidad).map((usuario) => ({ ...usuario, password })),
     );
@@ -162,17 +171,24 @@ export class MocksService {
   async #insertDeliveries(pedidos) {
     if (pedidos.length === 0) return [];
 
-    const repartidores = await this.#users.getAvailableByRole(USER_ROLES.DRIVER, pedidos.length);
-    const entregas = await this.#deliveries.insertMany(
-      pedidos.map((pedido, indice) => generateMockDelivery(pedido, repartidores[indice]?._id)),
-    );
+    // Los repartidores se reservan antes de crear las entregas: si dos cargas corren a la vez,
+    // cada repartidor queda en una sola.
+    const repartidores = await this.#users.reserveAvailableByRole(USER_ROLES.DRIVER, pedidos.length);
+    const idsRepartidores = repartidores.map((repartidor) => repartidor._id);
+
+    let entregas;
+    try {
+      entregas = await this.#deliveries.insertMany(
+        pedidos.map((pedido, indice) => generateMockDelivery(pedido, idsRepartidores[indice])),
+      );
+    } catch (error) {
+      // Sin entregas, los repartidores reservados vuelven a quedar disponibles
+      if (idsRepartidores.length > 0) await this.#users.setAvailability(idsRepartidores, true);
+      throw error;
+    }
 
     if (repartidores.length > 0) {
       const pedidosAsignados = pedidos.slice(0, repartidores.length).map((pedido) => pedido._id);
-      await this.#users.setAvailability(
-        repartidores.map((repartidor) => repartidor._id),
-        false,
-      );
       await this.#orders.setStatus(pedidosAsignados, ORDER_STATUS.ASSIGNED);
     }
     return entregas;
