@@ -1,0 +1,43 @@
+{
+  "name": "coderhouse-backend3-preentrega2",
+  "version": "0.2.0",
+  "description": "ShipNow API (Backend III, pre-entrega 2): API de logística con Express y MongoDB organizada en capas (routes, controllers, services, repositories, models), configuración de entorno validada, constantes del dominio y un módulo de mocking que genera y carga usuarios, repartidores, pedidos y entregas de prueba.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "mocha \"tests/**/*.test.js\""
+  },
+  "keywords": [
+    "nodejs",
+    "express",
+    "mongodb",
+    "mongoose",
+    "esm",
+    "arquitectura-en-capas",
+    "repository",
+    "dotenv",
+    "logistica",
+    "backend"
+  ],
+  "author": "mcornejov",
+  "license": "ISC",
+  "packageManager": "pnpm@11.0.9",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "@faker-js/faker": "^10.6.0",
+    "bcrypt": "^6.0.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "mongoose": "^9.13.1"
+  },
+  "devDependencies": {
+    "chai": "^6.3.0",
+    "mocha": "^12.0.3",
+    "mongodb-memory-server": "^11.4.0",
+    "supertest": "^7.3.2"
+  }
+}
