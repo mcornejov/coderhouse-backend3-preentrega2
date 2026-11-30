@@ -15,7 +15,7 @@ function esperarError(response, statusCode, code) {
 describe('API de pedidos y entregas (consulta)', () => {
   beforeEach(async () => {
     await clearDatabase();
-    await request(app).post('/api/mocks/generateData').send({ users: 10, orders: 5, deliveries: 3 });
+    await request(app).post('/api/mocks/generateData').send({ users: 10, orders: 5, deliveries: 5 });
   });
 
   describe('GET /api/orders', () => {
@@ -43,13 +43,15 @@ describe('API de pedidos y entregas (consulta)', () => {
   });
 
   describe('GET /api/orders/:oid', () => {
-    it('devuelve el pedido solicitado', async () => {
+    it('devuelve el pedido solicitado con el resumen de su cliente', async () => {
       const pedido = await OrderModel.findOne();
       const response = await request(app).get(`/api/orders/${pedido._id}`);
 
       expect(response.status).to.equal(200);
       expect(response.body.payload._id).to.equal(String(pedido._id));
       expect(response.body.payload.total).to.equal(pedido.total);
+      expect(response.body.payload.customer).to.have.all.keys('_id', 'firstName', 'lastName', 'email');
+      expect(response.body.payload.customer._id).to.equal(String(pedido.customer));
     });
 
     it('responde 404 ORDER_NOT_FOUND o 400 INVALID_ID según el caso', async () => {
@@ -63,18 +65,32 @@ describe('API de pedidos y entregas (consulta)', () => {
       const response = await request(app).get('/api/deliveries');
 
       expect(response.status).to.equal(200);
-      expect(response.body.payload).to.have.length(3);
+      expect(response.body.payload).to.have.length(5);
       for (const entrega of response.body.payload) {
         expect(entrega).to.include.keys('_id', 'order', 'driver', 'status', 'priority');
-        expect(entrega.order).to.include.keys('_id', 'deliveryAddress', 'total', 'status');
-        expect(entrega.driver).to.not.have.property('password');
+        // Del pedido viaja solo el resumen, no sus items
+        expect(entrega.order).to.have.all.keys(
+          '_id',
+          'customer',
+          'deliveryAddress',
+          'total',
+          'status',
+          'priority',
+        );
+        if (entrega.driver !== null) {
+          expect(entrega.driver).to.have.all.keys('_id', 'firstName', 'lastName', 'email');
+        }
       }
     });
 
     it('filtra por estado y rechaza un estado desconocido', async () => {
       const pendientes = await request(app).get(`/api/deliveries?status=${DELIVERY_STATUS.PENDING}`);
+      const asignadas = await request(app).get(`/api/deliveries?status=${DELIVERY_STATUS.ASSIGNED}`);
 
-      expect(pendientes.body.payload).to.have.length(0);
+      // 10 usuarios → 3 repartidores: de las 5 entregas, 3 asignadas y 2 pendientes
+      expect(pendientes.body.payload).to.have.length(2);
+      expect(pendientes.body.payload.every((entrega) => entrega.driver === null)).to.equal(true);
+      expect(asignadas.body.payload).to.have.length(3);
       esperarError(await request(app).get('/api/deliveries?status=perdida'), 400, 'VALIDATION_ERROR');
     });
   });

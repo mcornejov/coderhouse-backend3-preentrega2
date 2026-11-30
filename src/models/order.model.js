@@ -10,7 +10,7 @@ const orderItemSchema = new mongoose.Schema(
   { _id: false },
 );
 
-// El modelo solo describe la forma del documento. El total y el estado los decide el service.
+// El modelo solo describe la forma del documento: no calcula el total ni decide el estado.
 const orderSchema = new mongoose.Schema(
   {
     customer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },

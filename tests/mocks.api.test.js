@@ -1,14 +1,11 @@
 import { expect } from 'chai';
-import express from 'express';
+import { spawn } from 'node:child_process';
 import request from 'supertest';
 import bcrypt from 'bcrypt';
 import app from '../src/app.js';
 import UserModel from '../src/models/user.model.js';
 import OrderModel from '../src/models/order.model.js';
 import DeliveryModel from '../src/models/delivery.model.js';
-import { buildApiRouter } from '../src/routes/index.js';
-import { notFoundHandler } from '../src/middlewares/notFound.middleware.js';
-import { errorHandler } from '../src/middlewares/error.middleware.js';
 import {
   DELIVERY_PRIORITY,
   DELIVERY_STATUS,
@@ -85,6 +82,25 @@ describe('API de datos de prueba (/api/mocks)', () => {
         }
       }
       expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+
+    it('GET /api/mocks/drivers devuelve solo repartidores disponibles', async () => {
+      const response = await request(app).get('/api/mocks/drivers?qty=4');
+
+      expect(response.status).to.equal(200);
+      expect(response.body.payload).to.have.length(4);
+      for (const repartidor of response.body.payload) {
+        expect(repartidor).to.include({ role: USER_ROLES.DRIVER, isAvailable: true });
+        expect(repartidor).to.not.have.property('password');
+      }
+      expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
+    });
+
+    it('sin qty, cada vista previa devuelve 50 elementos', async () => {
+      for (const ruta of ['users', 'drivers', 'orders', 'deliveries']) {
+        const response = await request(app).get(`/api/mocks/${ruta}`);
+        expect(response.body.payload, ruta).to.have.length(50);
+      }
     });
 
     it('GET /api/mocks/deliveries devuelve entregas con estados permitidos', async () => {
@@ -187,11 +203,41 @@ describe('API de datos de prueba (/api/mocks)', () => {
       await cargar({ users: 10, orders: 8, deliveries: 8 });
       const entregas = await DeliveryModel.find().populate('order');
 
-      expect(new Set(entregas.map((entrega) => String(entrega.order._id))).size).to.equal(8);
       for (const entrega of entregas) {
         expect(entrega.order, 'pedido inexistente').to.not.equal(null);
         expect(entrega.priority).to.equal(entrega.order.priority);
       }
+      expect(new Set(entregas.map((entrega) => String(entrega.order._id))).size).to.equal(8);
+    });
+
+    it('la base no admite dos entregas para un mismo pedido', async () => {
+      await cargar({ users: 10, orders: 1, deliveries: 1 });
+      const { order } = await DeliveryModel.findOne();
+
+      let error;
+      try {
+        await DeliveryModel.create({ order });
+      } catch (rechazo) {
+        error = rechazo;
+      }
+      expect(error?.code).to.equal(11000);
+    });
+
+    it('dos cargas simultáneas no asignan el mismo repartidor a más de una entrega', async () => {
+      const respuestas = await Promise.all([
+        cargar({ users: 10, orders: 5, deliveries: 5 }),
+        cargar({ users: 10, orders: 5, deliveries: 5 }),
+        cargar({ users: 10, orders: 5, deliveries: 5 }),
+      ]);
+      expect(respuestas.map((response) => response.status)).to.deep.equal([201, 201, 201]);
+
+      const asignadas = await DeliveryModel.find({ status: DELIVERY_STATUS.ASSIGNED });
+      const repartidores = asignadas.map((entrega) => String(entrega.driver));
+
+      // 9 repartidores en total: a lo sumo 9 entregas asignadas, cada una con uno distinto
+      expect(new Set(repartidores).size).to.equal(repartidores.length);
+      expect(repartidores).to.have.length(9);
+      expect(await UserModel.countDocuments({ role: USER_ROLES.DRIVER, isAvailable: true })).to.equal(0);
     });
 
     it('las entregas asignadas tienen un repartidor real, y estados coherentes con su pedido', async () => {
@@ -219,7 +265,8 @@ describe('API de datos de prueba (/api/mocks)', () => {
 
     it('sin users usa los clientes que ya están en la base', async () => {
       await request(app).post('/api/mocks/seed?qty=5');
-      const response = await cargar({ orders: 4 });
+      // Con 50 pedidos, elegir por error a un repartidor como cliente no pasaría inadvertido
+      const response = await cargar({ orders: 50 });
 
       expect(response.status).to.equal(201);
       expect(await UserModel.countDocuments()).to.equal(5);
@@ -278,23 +325,39 @@ describe('API de datos de prueba (/api/mocks)', () => {
   });
 
   describe('en producción', () => {
-    it('las rutas de mocks no existen', async () => {
-      const appProduccion = express();
-      appProduccion.use('/api', buildApiRouter({ mocksEnabled: false }));
-      appProduccion.use(notFoundHandler);
-      appProduccion.use(errorHandler);
+    // Se levanta el servidor real en otro proceso con NODE_ENV=production
+    const PUERTO = 8099;
+    const base = `http://127.0.0.1:${PUERTO}`;
+    let servidor;
 
-      for (const [metodo, ruta] of [
-        ['get', '/api/mocks/users'],
-        ['get', '/api/mocks/mockingusers'],
-        ['post', '/api/mocks/seed?qty=1'],
-        ['post', '/api/mocks/generateData'],
+    before(async function () {
+      this.timeout(15000);
+      servidor = spawn(process.execPath, [new URL('../src/server.js', import.meta.url).pathname], {
+        env: { ...process.env, NODE_ENV: 'production', PORT: String(PUERTO) },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      await new Promise((resolve, reject) => {
+        servidor.stdout.on('data', (salida) => String(salida).includes('escuchando') && resolve());
+        servidor.once('exit', (codigo) => reject(new Error(`El servidor terminó con código ${codigo}`)));
+      });
+    });
+
+    after(() => servidor?.kill());
+
+    it('las rutas de mocks no existen y el resto de la API sigue funcionando', async () => {
+      for (const [method, ruta] of [
+        ['GET', '/api/mocks/users'],
+        ['GET', '/api/mocks/drivers'],
+        ['GET', '/api/mocks/mockingusers'],
+        ['POST', '/api/mocks/seed?qty=1'],
+        ['POST', '/api/mocks/generateData'],
       ]) {
-        const response = await request(appProduccion)[metodo](ruta);
+        const response = await fetch(base + ruta, { method });
         expect(response.status, ruta).to.equal(404);
-        expect(response.body.error).to.equal('ROUTE_NOT_FOUND');
+        expect((await response.json()).error).to.equal('ROUTE_NOT_FOUND');
       }
-      expect((await request(appProduccion).get('/api/products')).status).to.equal(200);
+
+      expect((await fetch(`${base}/api/products`)).status).to.equal(200);
       expect(await contarDocumentos()).to.deep.equal(BASE_VACIA);
     });
   });

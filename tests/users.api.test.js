@@ -44,6 +44,16 @@ describe('API de usuarios', () => {
       expect(await bcrypt.compare('clave-segura-123', documento.password)).to.equal(true);
     });
 
+    it('ignora isAvailable: la disponibilidad no se fija desde la API de usuarios', async () => {
+      const creado = await crearUsuario({ role: USER_ROLES.DRIVER, isAvailable: false });
+      expect(creado.isAvailable).to.equal(true);
+
+      const response = await request(app)
+        .put(`/api/users/${creado._id}`)
+        .send({ firstName: 'Ana', isAvailable: false });
+      expect(response.body.payload.isAvailable).to.equal(true);
+    });
+
     it('permite indicar un rol válido', async () => {
       const creado = await crearUsuario({ role: USER_ROLES.DRIVER });
       expect(creado.role).to.equal(USER_ROLES.DRIVER);

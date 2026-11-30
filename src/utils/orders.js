@@ -1,6 +1,6 @@
 /**
  * Total de un pedido: suma de cantidad por precio de cada item.
- * Función pura, sin dependencias: la usan el service de mocks y las reglas de pedidos.
+ * Función pura, sin dependencias.
  * @param {Array<{ quantity: number, price: number }>} items
  * @returns {number}
  */
