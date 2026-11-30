@@ -1,16 +1,21 @@
-# ShipNow API · Pre-entrega 1
+# ShipNow API · Pre-entrega 2
 
 Primera versión de **ShipNow**, una API REST para una plataforma de logística, desarrollada desde cero
 con Node.js, Express y MongoDB para el curso Programación Backend III de Coderhouse.
 
-Esta entrega deja la base del proyecto: los recursos **Products** y **Users** organizados en capas
-(Router → Controller → Service → Repository → Model), una configuración de entorno que se valida al
-arrancar y un diccionario de constantes para roles y estados.
+Esta entrega agrega un **módulo de mocking** bajo `/api/mocks`: genera usuarios, repartidores,
+pedidos y entregas de prueba, los muestra sin guardarlos o los carga en MongoDB respetando las
+relaciones entre ellos. Para eso suma los modelos de pedidos y entregas, con endpoints de consulta.
+
+Se construye sobre la [pre-entrega 1](https://github.com/mcornejov/coderhouse-backend3-preentrega1):
+recursos Products y Users organizados en capas (Router → Controller → Service → Repository → Model),
+configuración de entorno validada al arrancar y constantes del dominio.
 
 ## Contenido
 
 - [Tecnologías](#tecnologías)
 - [Cómo correr el proyecto](#cómo-correr-el-proyecto)
+- [Datos de prueba (mocks)](#datos-de-prueba-mocks)
 - [Variables de entorno](#variables-de-entorno)
 - [Estructura del proyecto](#estructura-del-proyecto)
 - [Arquitectura por capas](#arquitectura-por-capas)
@@ -28,6 +33,7 @@ arrancar y un diccionario de constantes para roles y estados.
 | Express 5 | Servidor HTTP y rutas |
 | MongoDB + Mongoose 9 | Persistencia |
 | dotenv | Carga de variables de entorno desde `.env` |
+| @faker-js/faker | Generación de datos de prueba |
 | bcrypt | Hash de contraseñas |
 | Mocha, Chai, Supertest, mongodb-memory-server | Tests |
 
@@ -37,8 +43,8 @@ Requisitos: Node.js 20.19 o superior y una base MongoDB (local o Atlas). Si no t
 instalado, puedes levantar uno con Docker: `docker run -d --name shipnow-mongo -p 27017:27017 mongo:8`.
 
 ```bash
-git clone https://github.com/mcornejov/coderhouse-backend3-preentrega1.git
-cd coderhouse-backend3-preentrega1
+git clone https://github.com/mcornejov/coderhouse-backend3-preentrega2.git
+cd coderhouse-backend3-preentrega2
 
 pnpm install          # también funciona con: npm install
 cp .env.example .env  # y ajusta los valores si hace falta
@@ -59,6 +65,145 @@ curl http://localhost:8080/
 | `pnpm test` | Ejecuta la suite de tests |
 
 Si MongoDB no está accesible, el servidor lo informa y termina sin quedar a medio arrancar.
+
+## Datos de prueba (mocks)
+
+El router `/api/mocks` es una herramienta de desarrollo: permite poblar la base y revisar la forma de
+los datos sin cargarlos a mano. Tiene dos tipos de endpoints:
+
+| Método | Ruta | Qué hace | ¿Guarda en MongoDB? |
+|---|---|---|---|
+| `GET` | `/api/mocks/users?qty=N` | Devuelve N usuarios falsos (clientes y repartidores) | No |
+| `GET` | `/api/mocks/orders?qty=N` | Devuelve N pedidos falsos | No |
+| `GET` | `/api/mocks/deliveries?qty=N` | Devuelve N entregas falsas | No |
+| `POST` | `/api/mocks/seed?qty=N` | Inserta N usuarios falsos | **Sí** |
+| `POST` | `/api/mocks/generateData` | Inserta usuarios, pedidos y entregas relacionados | **Sí** |
+
+`GET /api/mocks/mockingusers` y `GET /api/mocks/mockingorders` son equivalentes a `/users` y `/orders`.
+
+En los `GET`, `qty` es opcional (por defecto 50). En `POST /seed` es obligatorio. Siempre debe ser un
+entero entre 1 y 100.
+
+### Cómo probarlos
+
+Con el servidor levantado (`pnpm start`):
+
+**1. Ver datos sin guardarlos**
+
+```bash
+curl "http://localhost:8080/api/mocks/users?qty=2"
+```
+
+```json
+{
+  "status": "success",
+  "payload": [
+    {
+      "firstName": "Mayte",
+      "lastName": "Valentín Santiago",
+      "email": "mayte.valentin.santiago.e309c9@test.com",
+      "role": "user",
+      "isAvailable": true
+    },
+    {
+      "firstName": "Rodrigo",
+      "lastName": "Ojeda Urrutia",
+      "email": "rodrigo.ojeda.urrutia.edbfb7@test.com",
+      "role": "driver",
+      "isAvailable": true
+    }
+  ]
+}
+```
+
+Los nombres cambian en cada llamada. Después de esta petición, `GET /api/users` sigue devolviendo lo
+mismo que antes: nada se guardó.
+
+**2. Cargar usuarios**
+
+```bash
+curl -X POST "http://localhost:8080/api/mocks/seed?qty=10"
+```
+
+```json
+{ "status": "success", "payload": { "insertados": 10, "coleccion": "users" } }
+```
+
+`coleccion` es el nombre real de la colección en MongoDB. Ahora `GET /api/users` muestra los 10
+usuarios (7 clientes y 3 repartidores).
+
+**3. Cargar usuarios, pedidos y entregas relacionados**
+
+```bash
+curl -X POST http://localhost:8080/api/mocks/generateData \
+  -H "Content-Type: application/json" \
+  -d '{"users": 10, "orders": 20, "deliveries": 5}'
+```
+
+```json
+{
+  "status": "success",
+  "payload": [
+    { "insertados": 10, "coleccion": "users" },
+    { "insertados": 20, "coleccion": "orders" },
+    { "insertados": 5, "coleccion": "deliveries" }
+  ]
+}
+```
+
+**4. Revisar lo cargado**
+
+```bash
+curl http://localhost:8080/api/orders
+curl "http://localhost:8080/api/deliveries?status=assigned"
+```
+
+Cada pedido trae el resumen de su cliente, y cada entrega, el de su pedido y su repartidor.
+
+### Qué datos se generan
+
+| Dato | Campos | Reglas |
+|---|---|---|
+| Usuario | `firstName`, `lastName`, `email`, `password`, `role`, `isAvailable` | El 30 % son repartidores (`role: driver`) y el resto clientes (`role: user`). El email se arma con el nombre más un sufijo aleatorio, para que no se repita. La contraseña de todos es `coder123` y se guarda como hash de bcrypt; nunca aparece en las respuestas |
+| Pedido | `customer`, `items[{ name, quantity, price }]`, `deliveryAddress`, `total`, `status`, `priority` | De 1 a 3 items. `total` es la suma de cantidad × precio. Nace en estado `created`. La prioridad es `low`, `normal` o `high` |
+| Entrega | `order`, `driver`, `status`, `priority` | Con repartidor queda `assigned`; sin repartidor, `pending` y con `driver: null`. Hereda la prioridad de su pedido |
+
+Los generadores están en [`src/mocks/`](src/mocks) y toman roles, estados y prioridades de
+[`src/constants/index.js`](src/constants/index.js).
+
+### Relaciones en la carga combinada
+
+`POST /api/mocks/generateData` inserta en este orden, porque cada dato depende del anterior:
+
+1. **Usuarios.** Clientes y repartidores.
+2. **Pedidos.** Cada uno se asocia a un cliente de la misma carga, nunca a un repartidor. Si la
+   petición no trae `users`, se usan los clientes que ya existan en la base.
+3. **Entregas.** Cada una se crea para un pedido distinto de la misma carga. Mientras queden
+   repartidores disponibles, la entrega se asigna a uno: el repartidor pasa a `isAvailable: false` y
+   el pedido a `assigned`. Las entregas que no alcanzan repartidor quedan `pending` y su pedido sigue
+   en `created`.
+
+Por ejemplo, `{"users": 10, "orders": 6, "deliveries": 5}` genera 3 repartidores, así que 3 entregas
+quedan asignadas y 2 pendientes.
+
+### Validaciones
+
+Toda cantidad inválida responde `400` con el código `INVALID_MOCK_AMOUNT` y no inserta nada:
+
+- `qty` ausente en `POST /seed`, o que no sea un entero entre 1 y 100.
+- En `generateData`: un cuerpo que no sea un objeto, una cantidad que no sea un entero entre 0 y 100,
+  o las tres cantidades en 0.
+- `deliveries` mayor que `orders` (cada entrega necesita un pedido de la misma carga).
+- `orders` mayor que 0 cuando no hay clientes en la petición ni en la base.
+
+Si la base de datos falla durante una carga, la respuesta es `500 MOCK_GENERATION_ERROR` y el detalle
+queda en la consola del servidor. La carga no usa transacciones: ante una falla a mitad de camino
+pueden quedar guardados los datos de los pasos anteriores.
+
+### En producción
+
+Con `NODE_ENV=production` el router de mocks no se monta: todas sus rutas responden
+`404 ROUTE_NOT_FOUND`. Así nadie puede llenar una base real con datos falsos.
 
 ## Variables de entorno
 
@@ -96,22 +241,40 @@ src/
 │   ├── db.config.js         # conexión a MongoDB
 │   └── index.js             # punto de entrada de la configuración
 ├── constants/
-│   └── index.js             # roles, estados y límites del dominio (objetos congelados)
+│   └── index.js             # roles, estados, prioridades y límites (objetos congelados)
 ├── controllers/             # entrada HTTP: req → service → res
+│   ├── deliveries.controller.js
+│   ├── mocks.controller.js
+│   ├── orders.controller.js
 │   ├── products.controller.js
 │   └── users.controller.js
 ├── services/                # reglas de negocio
+│   ├── deliveries.service.js
+│   ├── mocks.service.js     # valida cantidades y ordena la carga de datos de prueba
+│   ├── orders.service.js
 │   ├── products.service.js
 │   └── users.service.js
 ├── repositories/            # acceso a datos (única capa que usa los modelos)
+│   ├── deliveries.repository.js
 │   ├── objectId.js          # formato de los identificadores
+│   ├── orders.repository.js
 │   ├── products.repository.js
 │   └── users.repository.js
 ├── models/                  # esquemas de Mongoose
+│   ├── delivery.model.js
+│   ├── order.model.js
 │   ├── product.model.js
 │   └── user.model.js
+├── mocks/                   # generadores de datos falsos (no acceden a la base)
+│   ├── deliveries.mock.js
+│   ├── ids.mock.js
+│   ├── orders.mock.js
+│   └── users.mock.js
 ├── routes/                  # path + método del controller
+│   ├── deliveries.router.js
 │   ├── index.js
+│   ├── mocks.router.js
+│   ├── orders.router.js
 │   ├── products.router.js
 │   └── users.router.js
 ├── middlewares/
@@ -120,6 +283,7 @@ src/
 ├── utils/
 │   ├── constants.js         # reexporta src/constants
 │   ├── errors.js            # AppError y catálogo de errores
+│   ├── orders.js            # cálculo del total de un pedido
 │   ├── responses.js
 │   └── validators.js
 ├── app.js                   # arma la aplicación Express y la exporta
@@ -146,6 +310,12 @@ Cada capa recibe por constructor la capa de la que depende (`new ProductsControl
 con un repository simulado, sin base de datos ni servidor, como hacen
 [`tests/products.service.test.js`](tests/products.service.test.js) y
 [`tests/users.service.test.js`](tests/users.service.test.js).
+
+El módulo de mocks sigue el mismo flujo. `mocks.router.js` solo conecta rutas con
+`MocksController`; el controller delega en `MocksService`, que valida las cantidades, decide el orden
+de la carga y las relaciones; los datos se guardan a través de los repositories de usuarios, pedidos
+y entregas. Los generadores de `src/mocks/` son funciones que solo producen objetos: no conocen
+Express ni la base de datos.
 
 Las dependencias entre capas no quedan solo como convención:
 [`tests/architecture.test.js`](tests/architecture.test.js) lee el código fuente y falla si un controller
@@ -177,12 +347,17 @@ cambia la base de datos o la forma de consultar, se toca el repository.
 |---|---|
 | `USER_ROLES` | `ADMIN: 'admin'`, `USER: 'user'`, `DRIVER: 'driver'`, `STORE: 'store'` |
 | `PRODUCT_STATUS` | `AVAILABLE: 'available'`, `OUT_OF_STOCK: 'out_of_stock'` |
+| `ORDER_STATUS` | `created`, `assigned`, `picked_up`, `in_transit`, `delivered`, `cancelled` |
+| `DELIVERY_STATUS` | `pending`, `assigned`, `in_transit`, `delivered`, `cancelled` |
+| `DELIVERY_PRIORITY` | `low`, `normal`, `high` |
+| `MOCK_LIMITS` | Cantidad por defecto (50), máximo por petición (100) y proporción de repartidores (0,3) |
 | `ENVIRONMENTS` | `DEVELOPMENT`, `TEST`, `PRODUCTION` |
-| `PRODUCT_LIMITS`, `USER_LIMITS` | Largos mínimos y máximos de los campos |
+| `PRODUCT_LIMITS`, `USER_LIMITS`, `ORDER_LIMITS` | Largos mínimos y máximos de los campos |
 
-Modelos, services y configuración importan estas constantes: los `enum` de los esquemas, la
-validación de roles, el cálculo del estado y los entornos admitidos salen del mismo lugar. Un test
-recorre `src/` y falla si un rol o un estado de producto aparece escrito a mano fuera de este archivo.
+Modelos, services, generadores de mocks y configuración importan estas constantes: los `enum` de los
+esquemas, la validación de roles, el cálculo del estado y los datos de prueba salen del mismo lugar.
+Un test recorre `src/` y falla si un rol, un estado o una prioridad se asigna o se compara con un
+texto escrito a mano, o si alguno de esos valores aparece como texto en services, mocks o modelos.
 
 `src/utils/constants.js` reexporta estas mismas constantes, sin definir nada propio.
 
@@ -200,7 +375,7 @@ Base: `http://localhost:8080`
 | `PUT` | `/api/products/:pid` | Actualiza los campos enviados | 200, 400, 404 |
 | `DELETE` | `/api/products/:pid` | Elimina un producto (borrado lógico) | 200, 400, 404 |
 
-Los listados de productos y de usuarios devuelven como máximo 100 elementos, del más nuevo al más
+Todos los listados (productos, usuarios, pedidos y entregas) devuelven como máximo 100 elementos, del más nuevo al más
 antiguo; esta versión no tiene paginación.
 
 Campos: `name` (texto de 2 a 100 caracteres, obligatorio), `price` (número ≥ 0, obligatorio),
@@ -249,6 +424,18 @@ curl -X POST http://localhost:8080/api/users \
   -d '{"firstName":"Camila","lastName":"Torres","email":"camila.torres@test.com","password":"clave-segura-123"}'
 ```
 
+### Pedidos y entregas
+
+| Método | Ruta | Descripción | Respuestas |
+|---|---|---|---|
+| `GET` | `/api/orders` | Lista pedidos con el resumen de su cliente; `?status=created` filtra por estado | 200, 400 |
+| `GET` | `/api/orders/:oid` | Devuelve un pedido | 200, 400, 404 |
+| `GET` | `/api/deliveries` | Lista entregas con el resumen de su pedido y repartidor; `?status=pending` filtra por estado | 200, 400 |
+| `GET` | `/api/deliveries/:did` | Devuelve una entrega | 200, 400, 404 |
+
+En esta entrega los pedidos y las entregas solo se consultan; se crean con la carga de datos de
+prueba. Los endpoints de `/api/mocks` están descritos en [Datos de prueba (mocks)](#datos-de-prueba-mocks).
+
 Esta versión no incluye autenticación: todos los endpoints son de acceso libre.
 
 ## Formato de las respuestas
@@ -278,13 +465,17 @@ duplicado); el controller no lo captura y el middleware de errores arma la respu
 | `VALIDATION_ERROR` | 400 | Faltan campos, tienen valores inválidos o el filtro no existe |
 | `INVALID_ID` | 400 | El identificador no tiene formato válido |
 | `INVALID_JSON` | 400 | El cuerpo no es un JSON válido |
+| `INVALID_MOCK_AMOUNT` | 400 | La cantidad de datos de prueba pedida no es válida |
 | `BAD_REQUEST` | 400 | La URL está mal codificada o el cuerpo no se pudo leer |
 | `PRODUCT_NOT_FOUND` | 404 | El producto no existe o fue eliminado |
 | `USER_NOT_FOUND` | 404 | El usuario no existe |
+| `ORDER_NOT_FOUND` | 404 | El pedido no existe |
+| `DELIVERY_NOT_FOUND` | 404 | La entrega no existe |
 | `ROUTE_NOT_FOUND` | 404 | La ruta no existe |
 | `USER_ALREADY_EXISTS` | 409 | Ya hay un usuario con ese email |
 | `PAYLOAD_TOO_LARGE` | 413 | El cuerpo supera los 100 kB |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | El cuerpo viene en una codificación no soportada |
+| `MOCK_GENERATION_ERROR` | 500 | La base de datos falló al guardar los datos de prueba |
 | `INTERNAL_SERVER_ERROR` | 500 | Error inesperado; el detalle queda en la consola del servidor, no en la respuesta |
 
 ## Tests
@@ -301,7 +492,11 @@ variables de entorno, así que nunca toca la base de desarrollo.
 | Archivo | Qué verifica |
 |---|---|
 | `tests/config.test.js` | Validación de `PORT`, `MONGODB_URI` y `NODE_ENV`; el servidor real termina con error si falta `MONGODB_URI` |
+| `tests/mocks.generators.test.js` | Forma de los datos falsos: campos, roles, estados, prioridades y totales |
+| `tests/mocks.service.test.js` | Validación de cantidades, orden de la carga y relaciones, con repositories simulados |
+| `tests/mocks.api.test.js` | Endpoints de `/api/mocks`: las vistas previas no guardan, las cargas dejan relaciones correctas en la base, y en producción no existen |
+| `tests/orders.deliveries.api.test.js` | Consulta de pedidos y entregas |
 | `tests/products.service.test.js`, `tests/users.service.test.js` | Reglas de negocio con repositories simulados, sin base de datos |
 | `tests/products.api.test.js`, `tests/users.api.test.js` | Endpoints completos con Supertest: casos exitosos y errores |
 | `tests/app.test.js` | Bienvenida, rutas inexistentes y peticiones mal formadas |
-| `tests/architecture.test.js` | Dependencias entre capas, uso de `process.env` y constantes sin literales sueltos |
+| `tests/architecture.test.js` | Dependencias entre capas (incluidos los mocks), uso de `process.env` y constantes sin literales sueltos |
