@@ -15,7 +15,13 @@ del dominio.
 
 - [Cómo correr el proyecto](#cómo-correr-el-proyecto)
 - [Datos de prueba (mocks)](#datos-de-prueba-mocks)
+  - [Cómo probarlos](#cómo-probarlos)
+  - [Diferencias con el ejemplo de la consigna](#diferencias-con-el-ejemplo-de-la-consigna)
+  - [Qué datos se generan](#qué-datos-se-generan)
+  - [Relaciones en la carga combinada](#relaciones-en-la-carga-combinada)
+  - [Validaciones](#validaciones)
 - [Arquitectura por capas](#arquitectura-por-capas)
+  - [Por qué separé esta lógica entre Service y Repository](#por-qué-separé-esta-lógica-entre-service-y-repository)
 - [Constantes del dominio](#constantes-del-dominio)
 - [Otros endpoints](#otros-endpoints)
 - [Formato de las respuestas](#formato-de-las-respuestas)
