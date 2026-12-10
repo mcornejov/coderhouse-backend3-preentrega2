@@ -1,10 +1,11 @@
 import { expect } from 'chai';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as constants from '../src/constants/index.js';
 
 // Reglas de dependencia entre capas, verificadas sobre el código fuente.
-const SRC = new URL('../src/', import.meta.url).pathname;
+const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 
 function archivosDe(carpeta) {
   return readdirSync(carpeta, { withFileTypes: true }).flatMap((entrada) => {
@@ -15,7 +16,7 @@ function archivosDe(carpeta) {
 }
 
 const archivos = archivosDe(SRC).map((ruta) => ({
-  nombre: relative(SRC, ruta),
+  nombre: relative(SRC, ruta).split(sep).join('/'),
   contenido: readFileSync(ruta, 'utf8'),
 }));
 const deCapa = (capa) => archivos.filter((archivo) => archivo.nombre.startsWith(`${capa}/`));

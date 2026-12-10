@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import request from 'supertest';
 import bcrypt from 'bcrypt';
 import app from '../src/app.js';
@@ -332,7 +333,7 @@ describe('API de datos de prueba (/api/mocks)', () => {
 
     before(async function () {
       this.timeout(15000);
-      servidor = spawn(process.execPath, [new URL('../src/server.js', import.meta.url).pathname], {
+      servidor = spawn(process.execPath, [fileURLToPath(new URL('../src/server.js', import.meta.url))], {
         env: { ...process.env, NODE_ENV: 'production', PORT: String(PUERTO) },
         stdio: ['ignore', 'pipe', 'pipe'],
       });

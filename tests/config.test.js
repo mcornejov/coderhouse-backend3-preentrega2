@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config/index.js';
 
 const VALID_ENV = Object.freeze({
@@ -75,11 +76,11 @@ describe('Configuración de entorno', () => {
 
   it('el servidor no arranca si falta MONGODB_URI y explica el motivo', () => {
     // Se ejecuta el servidor real en otro proceso, desde una carpeta sin archivo .env
-    const servidor = new URL('../src/server.js', import.meta.url).pathname;
+    const servidor = fileURLToPath(new URL('../src/server.js', import.meta.url));
     const { MONGODB_URI, ...envSinUri } = process.env;
 
     const resultado = spawnSync(process.execPath, [servidor], {
-      cwd: new URL('.', import.meta.url).pathname,
+      cwd: fileURLToPath(new URL('.', import.meta.url)),
       env: envSinUri,
       encoding: 'utf8',
       timeout: 10000,
